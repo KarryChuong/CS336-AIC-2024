@@ -7,13 +7,13 @@
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #1c2026; --muted: #5f6873; --line: #dde1e6;
-  --accent: #2563eb; --accent-text: #ffffff; --chip: #eef2f7; --ok: #15803d; --warn: #b45309;
+  --accent: #2563eb; --accent-text: #ffffff; --chip: #eef2f7; --ok: #15803d; --warn: #b45309; --bad: #dc2626;
   --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #9aa4af; --line: #2c333b;
-    --accent: #5b8def; --accent-text: #0b0e12; --chip: #232a32; --ok: #4ade80; --warn: #fbbf24;
+    --accent: #5b8def; --accent-text: #0b0e12; --chip: #232a32; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
   }
 }
@@ -42,6 +42,30 @@ label.small { color: var(--muted); font-size: 12px; display: flex; gap: 4px; ali
 .btn:disabled { opacity: .5; cursor: default; }
 .status { color: var(--muted); font-size: 12px; min-height: 18px; }
 main { padding: 12px 16px 40px; }
+/* Bang nhom: giong het tren moi may vao cung server, tu cap nhat ~1.5 s */
+.board { border: 2px solid var(--accent); border-radius: 8px; padding: 6px 10px; display: grid; gap: 4px;
+  background: var(--panel); transition: background .4s; }
+.board.flash { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+.board .bhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.board .bhead b { color: var(--accent); }
+.board .sp { flex: 1; }
+.board .brow { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.board .blabel { color: var(--muted); min-width: 80px; font-size: 12px; }
+.board .bdesc { flex: 1 1 320px; }
+.board .bdesc small { color: var(--muted); }
+.bchip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 6px;
+  padding: 2px 4px; background: var(--bg); font-size: 13px; }
+.bchip img { height: 30px; aspect-ratio: 16/9; object-fit: cover; border-radius: 3px; display: block; }
+.bchip button { border: 0; background: none; color: inherit; cursor: pointer; font: inherit; padding: 0 2px; }
+.bchip button.open:hover { text-decoration: underline; }
+.bchip.bad, .bchip.wrong { border-color: var(--bad); color: var(--bad); }
+.bchip.bad .open { text-decoration: line-through; }
+#qaEn { background: var(--chip); color: var(--muted); }
+#qaEn.stale { font-style: italic; opacity: .6; }
+.card.wrong { outline: 3px solid var(--bad); }
+.card.wrong::after { content: 'đã nộp SAI'; position: absolute; top: 4px; right: 4px; background: var(--bad); color: #fff;
+  font-size: 11px; padding: 0 5px; border-radius: 4px; }
+#dWarn { color: var(--bad); font-weight: 600; }
 /* "Mo ta theo o": moi o la 1 cau ngan rieng, server cham diem tung o roi cong lai (engine.attr_parts) */
 .attrs { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .attrs summary { cursor: pointer; font-size: 13px; color: var(--muted); }
@@ -105,19 +129,24 @@ main { padding: 12px 16px 40px; }
 </header>
 
 <section class="query">
-  <div class="tabs" role="tablist">
-    <button role="tab" aria-selected="true" data-mode="text">Văn bản</button>
-    <button role="tab" aria-selected="false" data-mode="temporal">Chuỗi sự kiện A → B → C</button>
+  <div class="board" id="board">
+    <div class="bhead">
+      <b>Bảng nhóm</b>
+      <span class="status" id="bInfo">đang nối…</span>
+      <span class="sp"></span>
+      <button class="btn" id="bPost" title="Đưa câu mô tả + các ô bạn đang gõ lên bảng cho cả nhóm">Đưa mô tả của tôi lên bảng</button>
+      <button class="btn" id="bClear" title="Xoá mô tả, đề cử và danh sách nộp sai — bấm khi sang câu mới">Xoá bảng (câu mới)</button>
+    </div>
+    <div class="brow"><span class="blabel">Mô tả</span><span class="bdesc" id="bDesc"></span>
+      <button class="btn primary" id="bUse" hidden title="Điền mô tả trên bảng vào ô của bạn rồi tìm luôn">Tìm theo mô tả này</button></div>
+    <div class="brow"><span class="blabel">Đề cử</span><span class="brow" id="bCands"></span></div>
+    <div class="brow"><span class="blabel">Đã nộp sai</span><span class="brow" id="bWrong"></span></div>
   </div>
   <div class="row">
-    <input type="text" id="qa" placeholder="Mô tả cảnh bằng tiếng Anh, vd: a firefighter spraying water on a burning house" autofocus>
+    <input type="text" id="qa" placeholder="Mô tả cảnh bằng tiếng Việt, vd: lính cứu hoả phun nước vào căn nhà đang cháy — Enter để tìm" autofocus>
   </div>
-  <div class="row" id="rowB" hidden>
-    <input type="text" id="qb" placeholder="Sự kiện SAU đó, vd: people carrying furniture out of the house">
-    <label class="small">mỗi bước trong <input type="number" id="win" value="60" min="1" max="600" style="width:70px"> giây</label>
-  </div>
-  <div class="row" id="rowC" hidden>
-    <input type="text" id="qc" placeholder="Sự kiện CUỐI CÙNG (bỏ trống nếu chỉ có 2) — tkis thường có 3 câu">
+  <div class="row">
+    <input type="text" id="qaEn" readonly tabindex="-1" placeholder="Bản dịch tiếng Anh model nhận — tự hiện sau khi bấm Tìm (chỉ xem, sửa câu tiếng Việt ở trên)">
   </div>
   <details class="attrs" id="attrBox" open>
     <summary>Mô tả theo ô (tuỳ chọn — áp cho cả clip, cộng thêm vào câu mô tả ở trên)</summary>
@@ -147,13 +176,11 @@ main { padding: 12px 16px 40px; }
   <div class="row">
     <label class="small">Top <select id="k"><option>100</option><option selected>200</option><option>500</option></select></label>
     <label class="small">Tối đa mỗi video <select id="mpv"><option value="0">không giới hạn</option><option>3</option><option>5</option><option>10</option></select></label>
-    <label class="small" title="Dịch Việt → Anh bằng Google Translate trước khi tìm (task tkis)">
-      <input type="checkbox" id="vi"> Dịch Việt→Anh</label>
     <button class="btn primary" id="go">Tìm</button>
     <button class="btn" id="up" title="Tìm bằng file ảnh hoặc video (clip đề bài vkis)">Tải ảnh/video…</button>
     <input type="file" id="upFile" accept="image/*,video/*" hidden>
     <button class="btn" id="csv" disabled title="Xuất top 100 dạng video,frame_idx">Xuất CSV</button>
-    <input type="text" id="vidBox" placeholder="Mã video: L24_V025 hoặc L24_V025 5:30"
+    <input type="text" id="vidBox" placeholder="Mã video, vd L24_V025 5:30"
       title="Xem mọi keyframe của 1 video theo thời gian. Thêm thời điểm (5:30) hoặc ,frame (L24_V025,15690) để nhảy tới đó">
     <button class="btn" id="vidGo" title="Xem cả video theo thời gian">Xem cả video</button>
     <span class="status" id="status"></span>
@@ -184,9 +211,11 @@ main { padding: 12px 16px 40px; }
       <button class="btn" id="dGt">Lưu làm GT cho câu truy vấn</button>
       <button class="btn" id="dVid" title="Mở mọi keyframe của video này theo thời gian, nhảy tới đúng chỗ này">Xem cả video</button>
       <button class="btn" id="dCopy" title="Copy dạng L24_V025 8:43.0 để gửi đồng đội — họ dán vào ô Mã video">Copy mã + thời điểm</button>
+      <button class="btn" id="dNom" title="Đưa keyframe này vào danh sách Đề cử trên bảng nhóm">Đề cử</button>
       <button class="btn" id="dSubmit" disabled title="Nộp video + thời điểm của keyframe này (tkis/vkis)">Nộp KIS (video + thời điểm)</button>
       <span id="dVerdict" style="font-weight:700;align-self:center"></span>
     </div>
+    <div id="dWarn" hidden></div>
     <div class="row">
       <input type="text" id="dAnswer" placeholder="Chỉ cho qakis: bấm ↺ điền mẫu, sửa &lt;đáp án&gt;, rồi bấm Nộp đáp án QA">
       <button class="btn" id="dQaReset" title="Điền mẫu theo keyframe đang xem">↺</button>
@@ -204,7 +233,7 @@ main { padding: 12px 16px 40px; }
 
 <script>
 const $ = id => document.getElementById(id);
-let mode = 'text', results = [], cur = -1, info = {}, lastQuery = {a: '', b: '', c: ''};
+let results = [], cur = -1, info = {}, lastQuery = {a: '', b: '', c: ''};
 
 const fmtTime = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`; };
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1800); }
@@ -266,12 +295,6 @@ fetch('/api/info').then(r => r.json()).then(j => {
   $('dSubmit').title = j.dres ? 'Nộp keyframe này lên DRES' : 'Chạy app với --dres-url/--dres-user/--dres-pass';
 });
 
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  mode = b.dataset.mode;
-  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
-  $('rowB').hidden = $('rowC').hidden = mode !== 'temporal';
-});
-
 // cac cau ngan server da gui vao model cho tung o (de biet o nao dich ra sao)
 function showParts(parts) {
   $('parts').textContent = parts && parts.length
@@ -295,14 +318,24 @@ async function run(url, label) {
 // hinh anh nao. De nguyen thi Google dich thanh "The scene opens with..." va keo R@1 tu 0.65 xuong 0.50.
 const LEAD_IN = /^\s*(mở đầu|sau đó|cuối cùng|tiếp theo|cảnh cuối cùng)(\s+(bản tin|cảnh quay))?(\s+là)?(\s+(hình ảnh|cảnh quay|cảnh|góc quay))?(\s+là)?\s*/i;
 
+const trCache = new Map();   // cau tieng Viet -> ban dich (giu o tieng Viet nguyen, tim lai khong phai dich lai)
 async function toEnglish(s) {
   // NFC: chu copy tu trang DRES/PDF co the o dang to hop (o + dau rieng) -> regex tren khong khop
-  s = (s || '').normalize('NFC').replace(LEAD_IN, '');
+  s = (s || '').normalize('NFC').replace(LEAD_IN, '').trim();
   if (!s) return s;
+  if (trCache.has(s)) return trCache.get(s);
   const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=vi&tl=en&dt=t&q=${encodeURIComponent(s)}`;
   const r = await fetch(u);
   if (!r.ok) throw new Error('dịch lỗi ' + r.status);
-  return (await r.json())[0].map(x => x[0]).join('');
+  const en = (await r.json())[0].map(x => x[0]).join('').trim();
+  trCache.set(s, en);
+  return en;
+}
+// Dich ca nhom cau; cau nao loi thi giu nguyen tieng Viet (SigLIP2 van hieu phan nao) va bao lai
+async function translateAll(list) {
+  let failed = 0;
+  const out = await Promise.all(list.map(s => toEnglish(s).catch(() => { failed++; return (s || '').trim(); })));
+  return {out, failed};
 }
 
 // "Mo ta theo o": {who, act, where, objs, color, neg} -> server ghep thanh cau ngan, cham rieng tung o
@@ -314,39 +347,104 @@ function readAttrs() {
 }
 $('attrClear').onclick = () => { attrInputs.forEach(i => { i.value = ''; }); showParts(null); };
 
+// Go tieng Viet -> bam Tim: LUON tu dich sang tieng Anh (model chi manh tieng Anh). O tieng Viet giu nguyen
+// de sua tiep; ban dich hien o #qaEn (chi xem). Cac o mo ta cung dich, ban dich hien o dong "Model nhan them".
 async function search() {
-  let a = $('qa').value.trim(), b = $('qb').value.trim(), c = $('qc').value.trim();
-  const ocr = $('ocr').value.trim();
-  const attrs = readAttrs();
-  const hasAttr = Object.keys(attrs).some(key => key !== 'neg');   // chi co o Loai tru thi chua tim duoc
-  if (!a && !ocr && !hasAttr) return;
-  if ($('vi').checked) {
-    $('status').textContent = 'đang dịch…';
-    try {
-      const keys = Object.keys(attrs);
-      const tr = await Promise.all([a, b, c, ...keys.map(key => attrs[key])].map(toEnglish));
-      [a, b, c] = tr;
-      keys.forEach((key, n) => { attrs[key] = tr[3 + n]; });
-      $('qa').value = a; if (b) $('qb').value = b; if (c) $('qc').value = c;  // thay CLIP nhan cau nao
-      attrInputs.forEach(i => { if (attrs[i.dataset.attr]) i.value = attrs[i.dataset.attr]; });
-    } catch (e) { $('status').textContent = 'Lỗi dịch: ' + e.message; return; }
-  }
+  const vi = $('qa').value.trim(), ocr = $('ocr').value.trim();
+  const attrsVi = readAttrs();
+  const hasAttr = Object.keys(attrsVi).some(key => key !== 'neg');   // chi co o Loai tru thi chua tim duoc
+  if (!vi && !ocr && !hasAttr) return;
+  $('status').textContent = 'đang dịch…'; $('go').disabled = true;
+  const keys = Object.keys(attrsVi);
+  const {out, failed} = await translateAll([vi, ...keys.map(key => attrsVi[key])]);
+  const a = out[0], attrs = {};
+  keys.forEach((key, n) => { attrs[key] = out[1 + n]; });
+  $('qaEn').value = !vi ? '' : failed ? `${a}   (không dịch được — đang tìm bằng câu gốc)` : a;
+  $('qaEn').classList.remove('stale');
   const k = $('k').value, mpv = $('mpv').value;
-  const at = Object.keys(attrs).length ? `&attrs=${encodeURIComponent(JSON.stringify(attrs))}` : '';
-  if (mode === 'temporal' && b) {
-    lastQuery = {a, b, c};
-    const q = `a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}&c=${encodeURIComponent(c)}`;
-    run(`/api/temporal?${q}&window=${$('win').value}&k=${k}&max_per_video=${mpv}${extra()}${at}`,
-        (c ? 'A → B → C' : 'A → B') + (hasAttr ? ' + ô' : ''));
-  } else {
-    lastQuery = {a, b: '', c: ''};
-    run(`/api/search?q=${encodeURIComponent(a)}&k=${k}&max_per_video=${mpv}${extra()}${at}`,
-        a ? 'Văn bản' + (hasAttr ? ' + ô' : '') : (hasAttr ? 'Theo ô' : 'Chỉ OCR'));
-  }
+  const at = keys.length ? `&attrs=${encodeURIComponent(JSON.stringify(attrs))}` : '';
+  lastQuery = {a, b: '', c: ''};
+  await run(`/api/search?q=${encodeURIComponent(a)}&k=${k}&max_per_video=${mpv}${extra()}${at}`,
+      (a ? 'Văn bản' + (hasAttr ? ' + ô' : '') : (hasAttr ? 'Theo ô' : 'Chỉ OCR')) + (failed ? ' (lỗi dịch)' : ''));
 }
 $('go').onclick = search;
-[...['qa', 'qb', 'qc', 'ocr'].map($), ...attrInputs].forEach(el =>
+[$('qa'), $('ocr'), ...attrInputs].forEach(el =>
   el.addEventListener('keydown', e => { if (e.key === 'Enter') search(); }));
+$('qa').addEventListener('input', () => $('qaEn').classList.add('stale'));   // ban dich cu khong con khop
+
+// ---------------- Bang nhom ----------------
+// Moi trinh duyet hoi server ~1.5 s/lan; 'rev' doi moi ve lai khung xanh (khong dung toi o dang go hay ket qua).
+let board = {desc: null, cands: [], wrong: []}, boardRev = null;
+const WRONG_TOL = 3;   // giay: keyframe cach lan nop SAI <= 3 s cung video -> canh bao, gan nhu chac cung sai
+const wrongNear = r => board.wrong.find(w => w.video === r.video && Math.abs(w.pts_time - r.pts_time) <= WRONG_TOL);
+function markWrong() {
+  document.querySelectorAll('#grid .card').forEach((c, i) => {
+    const r = results[i];
+    c.classList.toggle('wrong', !!(r && wrongNear(r)));
+  });
+}
+function renderBoard(flash) {
+  const d = board.desc;
+  const names = {who: 'ai', act: 'làm gì', where: 'ở đâu', objs: 'vật thể', color: 'màu', neg: 'loại trừ'};
+  $('bDesc').innerHTML = d
+    ? esc(d.text || '') + (Object.keys(d.attrs || {}).length
+        ? ` <small>· ${Object.entries(d.attrs).map(([key, v]) => `${names[key] || key}: ${esc(v)}`).join(' · ')}</small>` : '')
+      + ` <small>(${esc(d.time)})</small>`
+    : '<small>chưa có — người xem đề gõ mô tả ở dưới rồi bấm "Đưa mô tả của tôi lên bảng"</small>';
+  $('bUse').hidden = !d;
+  const chip = (x, cls, rm) => `<span class="bchip ${cls}" title="Bấm để mở video ở đúng thời điểm này">`
+    + `<img src="/img/${x.kf_id}" alt=""><button class="open" data-kf="${x.kf_id}" data-v="${esc(x.video)}" data-t="${x.pts_time}">`
+    + `${esc(x.video)} ${fmtTime(x.pts_time)}${x.text ? ' · ' + esc(x.text) : ''}</button>`
+    + (rm ? `<button class="rm" data-kf="${x.kf_id}" title="Bỏ đề cử">×</button>` : '') + '</span>';
+  $('bCands').innerHTML = board.cands.length
+    ? board.cands.map(x => chip(x, wrongNear(x) ? 'bad' : '', true)).join('') : '<small class="muted">chưa có</small>';
+  $('bWrong').innerHTML = board.wrong.length
+    ? board.wrong.map(x => chip(x, 'wrong', false)).join('') : '<small class="muted">chưa có</small>';
+  $('bInfo').textContent = `${board.cands.length} đề cử · ${board.wrong.length} lần nộp sai`;
+  markWrong();
+  if (cur >= 0 && results[cur]) showWarn(results[cur]);
+  if (flash) { $('board').classList.add('flash'); setTimeout(() => $('board').classList.remove('flash'), 700); }
+}
+function setBoard(b, fromPoll) {
+  if (b.rev === boardRev) return;
+  const first = boardRev === null;
+  boardRev = b.rev; board = b;
+  renderBoard(fromPoll && !first);
+}
+async function boardPost(path, body) {
+  try {
+    setBoard(await api('/api/board/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})}), false);
+    return true;
+  } catch (e) { toast('Bảng nhóm lỗi: ' + e.message); return false; }
+}
+async function pollBoard() {
+  try { setBoard(await api('/api/board'), true); }
+  catch (e) { $('bInfo').textContent = 'mất kết nối tới server — đang thử lại…'; boardRev = null; }
+  setTimeout(pollBoard, 1500);
+}
+$('bPost').onclick = async () => {
+  const text = $('qa').value.trim(), attrs = readAttrs();
+  if (!text && !Object.keys(attrs).length) return toast('Chưa có mô tả: gõ vào ô tiếng Việt (và các ô) trước');
+  if (await boardPost('desc', {text, attrs})) toast('Đã đưa mô tả lên bảng');
+};
+$('bClear').onclick = () => boardPost('clear');
+$('bUse').onclick = () => {
+  const d = board.desc; if (!d) return;
+  $('qa').value = d.text || '';
+  attrInputs.forEach(i => { i.value = (d.attrs || {})[i.dataset.attr] || ''; });
+  search();
+};
+for (const id of ['bCands', 'bWrong']) $(id).onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.classList.contains('rm')) return boardPost('cand/remove', {kf_id: +b.dataset.kf});
+  browseVideo({vid: b.dataset.v, t: +b.dataset.t});
+};
+function showWarn(r) {
+  const w = wrongNear(r);
+  $('dWarn').hidden = !w;
+  if (w) $('dWarn').textContent = `⚠️ Đã nộp SAI ở ${w.video} ${fmtTime(w.pts_time)} (cách ${Math.abs(w.pts_time - r.pts_time).toFixed(1)} s) — gần như chắc chắn cũng sai`;
+}
 
 // O "Ma video": moi keyframe cua 1 video theo thoi gian. Nhan: L24_V025 · l24 v25 · L24_V025 5:30 ·
 // L24_V025 330 (giay) · L24_V025,15690 (frame_idx) · dan nguyen tieu de drawer "L24_V025 · 8:43.0 · #3"
@@ -389,8 +487,7 @@ function fromHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('v')) browseVideo(h.get('v') + (h.get('t') ? ' ' + h.get('t') : ''));
 }
-window.addEventListener('hashchange', fromHash);
-fromHash();
+window.addEventListener('hashchange', fromHash);   // fromHash() goi o cuoi script
 
 async function searchByFile(file, what) {
   $('status').textContent = `đang tìm bằng ${what}…`; $('go').disabled = true;
@@ -469,6 +566,7 @@ $('topvids').onclick = e => {
 function render() {
   vidOnly = '';
   renderTopVids();
+  setTimeout(markWrong, 0);   // sau khi ve xong cac the
   const g = $('grid'); g.innerHTML = '';
   $('empty').hidden = results.length > 0;
   $('empty').textContent = 'Không có kết quả.';
@@ -534,6 +632,10 @@ async function openDrawer(i, item) {
     + (r.chain ? `<span>chuỗi</span><span>${r.chain.map((e, n) => `${'ABCDE'[n]} ${fmtTime(e.pts_time)} (f ${e.frame_idx})`).join(' → ')}</span>` : '');
   $('dSim').onclick = () => { closeDrawer(); run(`/api/similar/${r.id}?k=${$('k').value}&max_per_video=${$('mpv').value}${extra()}`, `Tương tự ${r.video} @ ${fmtTime(r.pts_time)}`); };
   $('dVid').onclick = () => { closeDrawer(); browseVideo({vid: r.video, t: r.pts_time}); };
+  $('dNom').onclick = async () => {
+    if (await boardPost('cand', {kf_id: r.id})) toast(`Đã đề cử ${r.video} ${fmtTime(r.pts_time)}`);
+  };
+  showWarn(r);
   $('dCopy').onclick = () => {
     const s = `${r.video} ${fmtTime(r.pts_time)}`;
     copyText(s).then(() => toast('Đã copy: ' + s)).catch(e => toast('Không copy được: ' + e.message));
@@ -573,6 +675,7 @@ async function openDrawer(i, item) {
         + `${j.description ? ' · ' + j.description : ''}`, col);
     } catch (e) { setVerdict('❌ Lỗi nộp: ' + e.message, '#dc2626'); }
     $('dSubmit').disabled = $('dSubmitQa').disabled = !info.dres;
+    api('/api/board').then(b => setBoard(b, false)).catch(() => {});
   }
   $('dSubmit').onclick = () => submit(null);
   $('dSubmitQa').onclick = () => {
@@ -616,6 +719,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') $('dPrev').click();
   if (e.key === 'ArrowRight') $('dNext').click();
 });
+pollBoard();
+fromHash();   // mo link #v=L24_V025&t=... (goi sau cung: moi ham/bien o tren da san sang)
 </script>
 </body>
 </html>
