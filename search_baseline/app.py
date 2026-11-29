@@ -56,9 +56,96 @@ class SubmitItem(BaseModel):
     text: str = ''      # khac rong -> nop dang VQA
 
 
+class BoardDesc(BaseModel):
+    text: str = ''      # cau mo ta tieng Viet (nguoi xem de go)
+    attrs: dict = {}    # cac o mo ta, tieng Viet
+
+
+class BoardCand(BaseModel):
+    kf_id: int
+
+
+def verdict(res):
+    """Ket qua cham tu cau tra loi DRES (giong logic tren UI): CORRECT | WRONG | INDETERMINATE | ... | REJECTED."""
+    if res.get('submission'):
+        return str(res['submission']).upper()
+    if res.get('http') == 202:
+        return 'INDETERMINATE'
+    if not res.get('ok'):
+        return 'REJECTED'
+    return 'CORRECT' if res.get('status') else 'WRONG'
+
+
+class Board:
+    """Bang nhom dung chung khi chay --host 0.0.0.0: ai mo trang cung thay giong het.
+
+    Gom: mo ta de hien tai, danh sach de cu (video + thoi diem), cac lan nop SAI (tu ghi khi DRES cham WRONG,
+    de khong ai nop lai). Trinh duyet hoi /api/board ~1.5 s/lan, 'rev' doi thi ve lai khung bang.
+    Luu ra file sau moi thay doi -> tat/bat app giua chung khong mat bang.
+    """
+    MAX_CANDS, MAX_WRONG = 50, 100
+
+    def __init__(self, path):
+        self.path, self.lock = path, threading.Lock()
+        self.boot, self.n = f'{int(time.time())}', 0
+        self.data = {'desc': None, 'cands': [], 'wrong': []}
+        try:
+            with open(path, encoding='utf-8') as f:
+                old = json.load(f)
+            self.data.update({k: old[k] for k in self.data if k in old})
+        except (OSError, ValueError):
+            pass
+
+    def snapshot(self):
+        with self.lock:
+            return {'rev': f'{self.boot}:{self.n}', **json.loads(json.dumps(self.data))}
+
+    def _changed(self):          # goi khi dang giu lock
+        self.n += 1
+        try:
+            os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
+            tmp = f'{self.path}.{os.getpid()}.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(self.data, f, ensure_ascii=False)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            print(f'!! khong luu duoc bang nhom {self.path}: {e}', flush=True)
+
+    def set_desc(self, text, attrs):
+        text = (text or '').strip()[:1000]
+        attrs = {str(k)[:20]: str(v).strip()[:300] for k, v in (attrs or {}).items() if str(v or '').strip()}
+        with self.lock:
+            self.data['desc'] = {'text': text, 'attrs': attrs, 'time': time.strftime('%H:%M:%S')} \
+                if (text or attrs) else None
+            self._changed()
+
+    def add_cand(self, row):
+        with self.lock:
+            if not any(c['kf_id'] == row['kf_id'] for c in self.data['cands']):
+                self.data['cands'] = (self.data['cands'] + [row])[-self.MAX_CANDS:]
+                self._changed()
+
+    def remove_cand(self, kf_id):
+        with self.lock:
+            keep = [c for c in self.data['cands'] if c['kf_id'] != kf_id]
+            if len(keep) != len(self.data['cands']):
+                self.data['cands'] = keep
+                self._changed()
+
+    def add_wrong(self, row):
+        with self.lock:
+            self.data['wrong'] = (self.data['wrong'] + [row])[-self.MAX_WRONG:]
+            self._changed()
+
+    def clear(self):
+        with self.lock:
+            self.data = {'desc': None, 'cands': [], 'wrong': []}
+            self._changed()
+
+
 def create_app(index_dir, data_dir=None, video_dir=None, gt_file='queries/gt_ui.jsonl', dres_client=None,
                weights=None, ocr_dirs=None, engine=None, caption_dir=None, caption_weight=0.5,
-               sub_log='runs/submissions.jsonl'):
+               sub_log='runs/submissions.jsonl', board_file='runs/board.json'):
     eng = engine or SearchEngine(index_dir, data_dir, weights=weights, ocr_dirs=ocr_dirs,
                                  caption_dir=caption_dir, caption_weight=caption_weight)
     dres_eval_name = None
@@ -244,7 +331,42 @@ def create_app(index_dir, data_dir=None, video_dir=None, gt_file='queries/gt_ui.
         finally:
             submit_lock.release()
         _log_submit({**rec, **res})
+        if verdict(res) == 'WRONG':      # len bang nhom de ca doi biet ma khong nop lai
+            board.add_wrong({**_kf(item.kf_id), 'text': item.text or None, 'time': time.strftime('%H:%M:%S')})
         return res
+
+    # ---- Bang nhom (khung xanh tren UI) ----
+    board = Board(board_file)
+
+    def _kf(kf_id):
+        _check(kf_id)
+        row = eng.meta.iloc[kf_id]
+        return {'kf_id': int(kf_id), 'video': str(row['video']), 'frame_idx': int(row['frame_idx']),
+                'pts_time': round(float(eng.pts[kf_id]), 2)}
+
+    @app.get('/api/board')
+    def board_get():
+        return board.snapshot()
+
+    @app.post('/api/board/desc')
+    def board_desc(item: BoardDesc):
+        board.set_desc(item.text, item.attrs)
+        return board.snapshot()
+
+    @app.post('/api/board/cand')
+    def board_cand(item: BoardCand):
+        board.add_cand({**_kf(item.kf_id), 'time': time.strftime('%H:%M:%S')})
+        return board.snapshot()
+
+    @app.post('/api/board/cand/remove')
+    def board_cand_remove(item: BoardCand):
+        board.remove_cand(item.kf_id)
+        return board.snapshot()
+
+    @app.post('/api/board/clear')
+    def board_clear():
+        board.clear()
+        return board.snapshot()
 
     return app
 
