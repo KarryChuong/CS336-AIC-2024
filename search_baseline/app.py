@@ -22,6 +22,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from PIL import Image
+import numpy as np
 from pydantic import BaseModel
 
 import dres
@@ -63,6 +64,11 @@ class BoardDesc(BaseModel):
 
 class BoardCand(BaseModel):
     kf_id: int
+
+
+class ShotsItem(BaseModel):
+    ids: list[int]
+    thr: float = 0.95
 
 
 def verdict(res):
@@ -148,6 +154,12 @@ def create_app(index_dir, data_dir=None, video_dir=None, gt_file='queries/gt_ui.
                sub_log='runs/submissions.jsonl', board_file='runs/board.json'):
     eng = engine or SearchEngine(index_dir, data_dir, weights=weights, ocr_dirs=ocr_dirs,
                                  caption_dir=caption_dir, caption_weight=caption_weight)
+    # Gom anh trung canh: in ti le cap keyframe lien nhau giong nhau -> biet moi nguong gom bot bao nhieu
+    _adj = eng.adjacent_sim()
+    _adj = _adj[_adj > -1]
+    if len(_adj):
+        print(f'Gom anh trung canh (cos 2 keyframe lien nhau, {eng.encoders[0].name}): '
+              + ' · '.join(f'>={t}: {np.mean(_adj >= t):.0%}' for t in (0.90, 0.92, 0.95, 0.97)), flush=True)
     dres_eval_name = None
     if dres_client is not None:
         # kiem tra ngay luc khoi dong: sai DRES_EVAL / co 2 evaluation ma chua chon -> biet truoc khi nop
@@ -215,6 +227,16 @@ def create_app(index_dir, data_dir=None, video_dir=None, gt_file='queries/gt_ui.
         at = _attrs(attrs)
         return _timed(lambda: eng.temporal([a, b, c], window, k, max_per_video=max_per_video or None,
                                            ocr=ocr, use=enc, cap=_cap(cap), attrs=at), parts=attr_parts(at))
+
+    @app.post('/api/shots')
+    def shots(item: ShotsItem):
+        """Ma canh cho tung kf_id (UI gom cac ket qua cung ma thanh 1 the 'xN')."""
+        if not 0.5 <= item.thr <= 1.0:
+            raise HTTPException(400, 'thr phai trong khoang 0.5 .. 1.0')
+        ids = np.asarray(item.ids[:5000], dtype=np.int64)
+        if len(ids) and (ids.min() < 0 or ids.max() >= len(eng.meta)):
+            raise HTTPException(400, 'kf_id ngoai pham vi')
+        return {'shots': eng.shot_ids(item.thr)[ids].tolist()}
 
     @app.get('/api/video_frames')
     def video_frames(video: str):
