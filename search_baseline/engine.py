@@ -299,6 +299,7 @@ class SearchEngine:
         self.pts = self.meta['pts_time'].to_numpy()
         codes, self.video_names = pd.factorize(self.meta['video'], sort=True)
         self.vcode = codes
+        self._adj, self._shots = None, {}        # gom anh trung canh (adjacent_sim / shot_ids)
         # Khoa tang dan theo (video, thoi gian) -- index da sap san theo thu tu nay
         self.tkey = codes.astype(np.float64) * 1e6 + self.pts
         assert np.all(np.diff(self.tkey) >= 0), 'meta.csv chua sap theo (video, frame_idx) -- build lai index'
@@ -462,6 +463,33 @@ class SearchEngine:
         if wsum <= 0:
             raise ValueError('Chi co o Loai tru: can them cau mo ta hoac it nhat 1 o khac')
         return tot / wsum
+
+    def adjacent_sim(self):
+        """cos(anh keyframe i, keyframe i+1) theo encoder dau tien; cap nam o 2 video khac nhau = -1.
+        Tinh 1 lan (~1 s), dung de gom cac keyframe LIEN NHAU gan nhu giong het (cung 1 canh quay)."""
+        if self._adj is None:
+            f = self.encoders[0].feats
+            out = np.empty(max(len(self.meta) - 1, 0), np.float32)
+            step = 65536
+            with torch.no_grad():
+                for s in range(0, len(out), step):
+                    e = min(s + step, len(out))
+                    a, b = f[s:e].float(), f[s + 1:e + 1].float()
+                    out[s:e] = ((a * b).sum(1) / (a.norm(dim=1) * b.norm(dim=1)).clamp_min(1e-8)).cpu().numpy()
+            out[self.vcode[1:] != self.vcode[:-1]] = -1.0
+            self._adj = out
+        return self._adj
+
+    def shot_ids(self, thr=0.95):
+        """Ma 'canh' cho moi keyframe: 2 keyframe lien nhau cung video va cos >= thr thi cung ma.
+        Chi gop anh LIEN NHAU: canh cong an -> doi tuong -> tham van -> cong an la 4 ma khac nhau."""
+        thr = round(float(thr), 3)
+        if thr not in self._shots:
+            brk = np.concatenate([[True], self.adjacent_sim() < thr])
+            if len(self._shots) >= 4:
+                self._shots.clear()
+            self._shots[thr] = np.cumsum(brk) - 1
+        return self._shots[thr]
 
     def video_frames(self, video):
         """Moi keyframe cua 1 video, theo thu tu thoi gian (de xem/chuyen ma video cho dong doi)."""

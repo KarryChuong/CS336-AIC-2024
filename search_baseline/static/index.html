@@ -63,6 +63,8 @@ main { padding: 12px 16px 40px; }
 #qaEn { background: var(--chip); color: var(--muted); }
 #qaEn.stale { font-style: italic; opacity: .6; }
 .card.wrong { outline: 3px solid var(--bad); }
+.card .grp { position: absolute; right: 4px; bottom: 30px; background: var(--accent); color: var(--accent-text);
+  font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 4px; }
 .card.wrong::after { content: 'đã nộp SAI'; position: absolute; top: 4px; right: 4px; background: var(--bad); color: #fff;
   font-size: 11px; padding: 0 5px; border-radius: 4px; }
 #dWarn { color: var(--bad); font-weight: 600; }
@@ -176,6 +178,12 @@ main { padding: 12px 16px 40px; }
   <div class="row">
     <label class="small">Top <select id="k"><option>100</option><option selected>200</option><option>500</option></select></label>
     <label class="small">Tối đa mỗi video <select id="mpv"><option value="0">không giới hạn</option><option>3</option><option>5</option><option>10</option></select></label>
+    <label class="small" title="Gộp các keyframe LIỀN NHAU gần như giống hệt nhau (cùng 1 cảnh quay, máy quay không đổi góc) thành 1 thẻ ×N, mặt thẻ là ảnh khớp đề nhất. Cảnh đổi góc quay (công an → đối tượng → thẩm vấn) KHÔNG bị gộp.">
+      <input type="checkbox" id="grpOn" checked> Gom ảnh trùng cảnh</label>
+    <select id="grpThr" style="flex: 0 0 auto; width: 120px" title="Độ giống tối thiểu để gộp 2 keyframe liền nhau — càng cao càng chỉ gộp ảnh gần như y hệt">
+      <option value="0.97">≥ 0.97 (y hệt)</option><option value="0.95" selected>≥ 0.95</option>
+      <option value="0.92">≥ 0.92</option><option value="0.90">≥ 0.90 (gộp nhiều)</option></select>
+    <span class="status" id="grpInfo"></span>
     <button class="btn primary" id="go">Tìm</button>
     <button class="btn" id="up" title="Tìm bằng file ảnh hoặc video (clip đề bài vkis)">Tải ảnh/video…</button>
     <input type="file" id="upFile" accept="image/*,video/*" hidden>
@@ -535,7 +543,53 @@ document.addEventListener('paste', async e => {
 // Bam chip video -> chi hien keyframe cua video do (thu hang giu nguyen, ←/→ trong drawer bo qua anh an).
 // Bam lai chip do de bo loc. Moi lan tim moi thi tu bo loc.
 let vidOnly = '';
-const shown = i => !vidOnly || results[i].video === vidOnly;
+// the dang hien = khop bo loc chip video VA (khong gom, hoac la anh dai dien cua nhom)
+const shown = i => (!vidOnly || results[i].video === vidOnly) && (!grp || grp.rep[i]);
+
+// ---- Gom anh trung canh: server tra ma canh (keyframe LIEN NHAU, cos >= nguong) -> moi nhom 1 the xN.
+// Mat the = anh dung truoc nhat trong nhom = diem cao nhat (xem ca video: anh som nhat).
+let grp = null, grpTok = 0;
+try {   // nho lua chon tren trinh duyet nay
+  const s = JSON.parse(localStorage.getItem('grp') || 'null');
+  if (s) { $('grpOn').checked = !!s.on; if (s.thr) $('grpThr').value = s.thr; }
+} catch (e) { /* trinh duyet chan localStorage */ }
+async function applyGroups() {
+  const tok = ++grpTok;
+  let g = null;
+  if ($('grpOn').checked && results.length > 1) {
+    try {
+      const j = await api('/api/shots', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ids: results.map(r => r.id), thr: +$('grpThr').value})});
+      const first = new Map(), rep = [], n = [];
+      j.shots.forEach((s, i) => {
+        if (first.has(s)) { rep[i] = false; n[first.get(s)]++; }
+        else { first.set(s, i); rep[i] = true; n[i] = 1; }
+      });
+      g = {rep, n};
+    } catch (e) { toast('Không gom được: ' + e.message); }
+  }
+  if (tok !== grpTok) return;   // da co ket qua moi trong luc cho server
+  grp = g;
+  const cards = $('grid').children;
+  results.forEach((r, i) => {
+    const c = cards[i]; if (!c) return;
+    c.querySelector('.grp')?.remove();
+    c.hidden = !shown(i);
+    if (grp && grp.n[i] > 1) {
+      const b = document.createElement('span');
+      b.className = 'grp'; b.textContent = `×${grp.n[i]}`;
+      b.title = `${grp.n[i]} keyframe liền nhau gần như giống hệt (cùng cảnh quay) — đang hiện ảnh khớp nhất. `
+        + 'Mở thẻ: dải "Keyframe lân cận" bên dưới có đủ các ảnh còn lại.';
+      c.appendChild(b);
+    }
+  });
+  const nShown = results.filter((_, i) => shown(i)).length;
+  $('grpInfo').textContent = grp ? `${results.length} ảnh → ${nShown} thẻ` : '';
+}
+for (const id of ['grpOn', 'grpThr']) $(id).onchange = () => {
+  try { localStorage.setItem('grp', JSON.stringify({on: $('grpOn').checked, thr: $('grpThr').value})); } catch (e) { /* bo qua */ }
+  applyGroups();
+};
 
 function renderTopVids() {
   // dem so keyframe moi video trong top 20: video nao xuat hien day dac thi nhieu kha nang la dap an
@@ -593,6 +647,7 @@ function render() {
   });
   g.appendChild(frag);
   fbUpdate();
+  grp = null; applyGroups();
   window.scrollTo({top: 0});
 }
 
